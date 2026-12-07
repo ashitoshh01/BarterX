@@ -267,9 +267,18 @@ if (FRONTEND_BUILD_DIR / "static").exists():
 if FRONTEND_BUILD_DIR.exists():
     WHITENOISE_ROOT = FRONTEND_BUILD_DIR
 
-CLOUDINARY_CLOUD_NAME = os.getenv('CLOUDINARY_CLOUD_NAME')
-CLOUDINARY_API_KEY = os.getenv('CLOUDINARY_API_KEY')
-CLOUDINARY_API_SECRET = os.getenv('CLOUDINARY_API_SECRET')
+CLOUDINARY_URL = os.getenv('CLOUDINARY_URL', '').strip()
+CLOUDINARY_CLOUD_NAME = os.getenv('CLOUDINARY_CLOUD_NAME', '').strip()
+CLOUDINARY_API_KEY = os.getenv('CLOUDINARY_API_KEY', '').strip()
+CLOUDINARY_API_SECRET = os.getenv('CLOUDINARY_API_SECRET', '').strip()
+
+if CLOUDINARY_URL and not (CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET):
+    import urllib.parse as _up
+    _cu = _up.urlparse(CLOUDINARY_URL)
+    if _cu.scheme == 'cloudinary':
+        CLOUDINARY_CLOUD_NAME = CLOUDINARY_CLOUD_NAME or (_cu.hostname or '')
+        CLOUDINARY_API_KEY = CLOUDINARY_API_KEY or _up.unquote(_cu.username or '')
+        CLOUDINARY_API_SECRET = CLOUDINARY_API_SECRET or _up.unquote(_cu.password or '')
 
 USE_CLOUDINARY = bool(CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET)
 
