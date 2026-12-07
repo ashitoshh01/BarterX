@@ -6,8 +6,10 @@ set -e
 echo "Running migrations..."
 python manage.py migrate --noinput
 
-echo "Collecting static files..."
-python manage.py collectstatic --noinput
+if [ ! -d "/app/staticfiles" ]; then
+  echo "Collecting static files..."
+  python manage.py collectstatic --noinput
+fi
 
 PORT="${PORT:-8000}"
 echo "Starting Daphne ASGI server on 0.0.0.0:${PORT}..."
