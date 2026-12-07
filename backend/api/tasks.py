@@ -31,6 +31,33 @@ def refresh_user_recommendations(user_id):
     except User.DoesNotExist:
         return f"User {user_id} not found."
 
+
+def trigger_recommendation_refresh(user_id):
+    """
+    Dispatch recommendation refresh via Celery when a Redis broker is available;
+    otherwise run in a daemon thread so HTTP requests never hang on broker retries.
+    """
+    import threading
+    from django.conf import settings
+    from django.db import close_old_connections
+
+    if getattr(settings, "CELERY_BROKER_AVAILABLE", False):
+        try:
+            refresh_user_recommendations.apply_async(args=[user_id], retry=False)
+            return
+        except Exception:
+            pass
+
+    def _run_in_thread():
+        try:
+            refresh_user_recommendations(user_id)
+        except Exception:
+            pass
+        finally:
+            close_old_connections()
+
+    threading.Thread(target=_run_in_thread, daemon=True).start()
+
 @shared_task
 def refresh_all_active_users_recommendations():
     """

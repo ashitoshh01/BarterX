@@ -471,7 +471,8 @@ class BarterItemViewSet(viewsets.ModelViewSet):
                 return Response(serializer.data)
             else:
                 # Cache miss — trigger a background refresh and fall back to default feed for now
-                refresh_user_recommendations.delay(request.user.id)
+                from .tasks import trigger_recommendation_refresh
+                trigger_recommendation_refresh(request.user.id)
                 # Let it fall through to super().list() for the default feed
 
         # Fallback to default behavior for anonymous users or search queries
@@ -665,7 +666,11 @@ class BarterItemViewSet(viewsets.ModelViewSet):
         # Run Image Content Moderation checks
         from .moderation_service import moderate_uploaded_image
         for img in images:
+            if hasattr(img, 'seek'):
+                img.seek(0)
             is_allowed, mod_status, confidence, reason, _ = moderate_uploaded_image(request.user, img)
+            if hasattr(img, 'seek'):
+                img.seek(0)
             if not is_allowed:
                 return Response(
                     {"images": [f"This image could not be uploaded because it may violate our content guidelines: {reason}"]},
@@ -708,6 +713,8 @@ class BarterItemViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         
         # Save the item with computed values and the first image as main image
+        if hasattr(images[0], 'seek'):
+            images[0].seek(0)
         item = serializer.save(
             owner=request.user,
             item_score=item_score,
@@ -716,6 +723,8 @@ class BarterItemViewSet(viewsets.ModelViewSet):
         
         # Save all uploaded images to BarterItemImage model
         for img in images:
+            if hasattr(img, 'seek'):
+                img.seek(0)
             BarterItemImage.objects.create(item=item, image=img)
             
         # Log CREATED history
@@ -2118,14 +2127,14 @@ class TradeViewSet(viewsets.ModelViewSet):
                 trade.completed_at = timezone.now()
 
                 from .services import log_interaction
-                from .tasks import refresh_user_recommendations
+                from .tasks import trigger_recommendation_refresh
                 
                 log_interaction(trade.requester, trade.requested_listing, 'traded')
-                refresh_user_recommendations.delay(trade.requester.id)
+                trigger_recommendation_refresh(trade.requester.id)
                 
                 if trade.offered_listing:
                     log_interaction(trade.receiver, trade.offered_listing, 'traded')
-                    refresh_user_recommendations.delay(trade.receiver.id)
+                    trigger_recommendation_refresh(trade.receiver.id)
 
                 # Escrow coin settlement
                 proposal = trade.proposal
@@ -2226,11 +2235,11 @@ class SavedItemViewSet(viewsets.ModelViewSet):
             return Response({"saved": False, "item_id": item_id})
 
         from .services import log_interaction
-        from .tasks import refresh_user_recommendations
+        from .tasks import trigger_recommendation_refresh
         try:
             item = BarterItem.objects.get(id=item_id)
             log_interaction(request.user, item, 'save')
-            refresh_user_recommendations.delay(request.user.id)
+            trigger_recommendation_refresh(request.user.id)
         except BarterItem.DoesNotExist:
             pass
 

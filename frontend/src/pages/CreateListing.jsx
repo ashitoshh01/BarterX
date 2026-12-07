@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowRight, ArrowLeft, Check, Plus, X, MapPin, Package, Sparkles, Rocket, Lock } from "lucide-react";
-import { useApp } from "@/context/AppContext";
+import { useApp, parseBackendError } from "@/context/AppContext";
 import { NbButton, SectionTitle } from "@/components/UI";
 import { toast } from "sonner";
 import ImageUploader from "@/components/ImageUploader";
@@ -256,7 +256,7 @@ const CreateListing = () => {
       localStorage.removeItem(id ? `draft_edit_${id}` : "draft_create");
       nav("/app/feed");
     } catch (err) {
-      toast.error(err.message || `Failed to ${id ? "update" : "publish"} listing.`, { id: tid });
+      toast.error(parseBackendError(err, `Failed to ${id ? "update" : "publish"} listing.`), { id: tid });
     } finally {
       setPending(false);
     }

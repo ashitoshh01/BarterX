@@ -357,6 +357,23 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 26214400   # 25 MB
 # In production, ensure REDIS_URL is used for Celery as well
 CELERY_BROKER_URL = os.environ.get("REDIS_URL") or "redis://127.0.0.1:6379/1"
 CELERY_RESULT_BACKEND = CELERY_BROKER_URL
+CELERY_BROKER_AVAILABLE = bool(os.environ.get("REDIS_URL", "").strip())
+if not CELERY_BROKER_AVAILABLE:
+    try:
+        import socket as _socket
+        _s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+        _s.settimeout(0.3)
+        _s.connect(("127.0.0.1", 6379))
+        _s.close()
+        CELERY_BROKER_AVAILABLE = True
+    except Exception:
+        CELERY_BROKER_AVAILABLE = False
+
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    'socket_connect_timeout': 1,
+    'socket_timeout': 1,
+    'max_retries': 0,
+}
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'

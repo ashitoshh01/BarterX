@@ -383,3 +383,43 @@ class EnhancedPlatformTests(TestCase):
         self.assertEqual(response.data['status'], 'ok')
         self.assertEqual(response.data['database'], 'ok')
 
+    def test_default_categories_seeded_and_create_fetch_listing_without_redis(self):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        self.assertGreaterEqual(Category.objects.count(), 23)
+
+        buf = io.BytesIO()
+        Image.new('RGB', (20, 20), 'blue').save(buf, format='JPEG')
+        img = SimpleUploadedFile('listing_test.jpg', buf.getvalue(), content_type='image/jpeg')
+
+        token = AccessToken.for_user(self.user)
+        self.client.defaults['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+
+        with override_settings(CELERY_BROKER_AVAILABLE=False):
+            create_res = self.client.post(
+                '/api/items/',
+                {
+                    'title': 'Vintage Camera',
+                    'description': 'Works great',
+                    'offering': 'Vintage Camera',
+                    'wanting': 'Mechanical Keyboard',
+                    'category': self.category.id,
+                    'condition': 'used',
+                    'location': 'Pune',
+                    'purchase_price': '5000',
+                    'images': [img],
+                },
+            )
+            self.assertEqual(create_res.status_code, 201)
+            created_id = create_res.data['id']
+
+            list_res = self.client.get('/api/items/')
+            self.assertEqual(list_res.status_code, 200)
+            items = list_res.data.get('results', list_res.data)
+            self.assertTrue(any(item['id'] == created_id for item in items))
+
+
