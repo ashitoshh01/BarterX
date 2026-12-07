@@ -32,7 +32,8 @@ export const getAbsoluteUrl = (path) => {
   if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:")) {
     return path;
   }
-  const backendBase = process.env.REACT_APP_BACKEND_URL || "http://localhost:8000";
+  const envBackend = (process.env.REACT_APP_BACKEND_URL || "").trim().replace(/\/+$/, "");
+  const backendBase = envBackend || (process.env.NODE_ENV === "production" ? "" : "http://localhost:8000");
   let slashPath = path.startsWith("/") ? path : `/${path}`;
   if (!slashPath.startsWith("/media/") && !slashPath.startsWith("/static/")) {
     slashPath = `/media${slashPath}`;
@@ -372,11 +373,40 @@ export const AppProvider = ({ children }) => {
       try { socketRef.current.close(); } catch (e) {}
     }
 
-    const wsScheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const host = process.env.REACT_APP_WS_URL || `${window.location.hostname}:8000`;
+    const resolveWsUrl = () => {
+      const explicitWs = (process.env.REACT_APP_WS_URL || "").trim().replace(/\/+$/, "");
+      if (explicitWs) {
+        if (explicitWs.startsWith("ws://") || explicitWs.startsWith("wss://")) {
+          return `${explicitWs}/ws/chat/`;
+        }
+        if (explicitWs.startsWith("http://") || explicitWs.startsWith("https://")) {
+          return `${explicitWs.replace(/^http/, "ws")}/ws/chat/`;
+        }
+        const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+        return `${scheme}//${explicitWs}/ws/chat/`;
+      }
+
+      const envBackend = (process.env.REACT_APP_BACKEND_URL || "").trim().replace(/\/+$/, "");
+      if (envBackend) {
+        try {
+          const parsed = new URL(envBackend);
+          const scheme = parsed.protocol === "https:" ? "wss:" : "ws:";
+          return `${scheme}//${parsed.host}/ws/chat/`;
+        } catch (e) {
+          // fall through to window.location
+        }
+      }
+
+      const wsScheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const host = process.env.NODE_ENV === "production"
+        ? window.location.host
+        : `${window.location.hostname}:8000`;
+      return `${wsScheme}//${host}/ws/chat/`;
+    };
+
     // NOTE: token is NOT in the URL — it is sent as the first message after
     // connect to avoid leaking it into server access logs.
-    const wsUrl = `${wsScheme}//${host}/ws/chat/`;
+    const wsUrl = resolveWsUrl();
 
     const ws = new WebSocket(wsUrl);
     socketRef.current = ws;

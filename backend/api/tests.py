@@ -377,7 +377,9 @@ class EnhancedPlatformTests(TestCase):
         self.partner.refresh_from_db()
         self.assertFalse(self.partner.is_active)
 
-
-
-
+    def test_health_check_endpoint(self):
+        response = self.client.get('/api/health/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'ok')
+        self.assertEqual(response.data['database'], 'ok')
 

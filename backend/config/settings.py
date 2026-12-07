@@ -17,6 +17,7 @@ Environment variables:
 """
 
 import os
+import importlib.util
 import logging
 from pathlib import Path
 from datetime import timedelta
@@ -35,7 +36,19 @@ def _env_list(key, default=""):
     raw = os.environ.get(key, default).strip()
     return [x.strip() for x in raw.split(",") if x.strip()]
 
+def _dedupe(items):
+    seen = set()
+    result = []
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
 IS_PRODUCTION = os.environ.get("ENVIRONMENT", "").strip().lower() == "production"
+RAILWAY_PUBLIC_DOMAIN = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+RAILWAY_PRIVATE_DOMAIN = os.environ.get("RAILWAY_PRIVATE_DOMAIN", "").strip()
+IS_RAILWAY = bool(os.environ.get("RAILWAY_ENVIRONMENT") or RAILWAY_PUBLIC_DOMAIN or os.environ.get("RAILWAY_PROJECT_ID"))
 
 # ─── Core security settings ───────────────────────────────────────────────────
 
@@ -55,29 +68,58 @@ DEBUG = _env_bool("DEBUG", default=not IS_PRODUCTION)
 if IS_PRODUCTION and DEBUG:
     raise RuntimeError("DEBUG must be False in production. Set DEBUG=False in your environment.")
 
-# ALLOWED_HOSTS: locally accepts all, prod requires explicit list.
+# ALLOWED_HOSTS: locally accepts all, prod requires explicit list (auto-includes Railway domains).
 if IS_PRODUCTION:
-    ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS")
+    _hosts = _env_list("ALLOWED_HOSTS")
+    if RAILWAY_PUBLIC_DOMAIN:
+        _hosts.append(RAILWAY_PUBLIC_DOMAIN)
+    if RAILWAY_PRIVATE_DOMAIN:
+        _hosts.append(RAILWAY_PRIVATE_DOMAIN)
+    if IS_RAILWAY:
+        _hosts.extend(["healthcheck.railway.app", "localhost", "127.0.0.1"])
+    ALLOWED_HOSTS = _dedupe(_hosts)
     if not ALLOWED_HOSTS:
         raise RuntimeError("ALLOWED_HOSTS must be set in production (comma-separated list of hostnames).")
 else:
     ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS", default="*")
 
-# ─── CORS ────────────────────────────────────────────────────────────────────
+# ─── CORS & CSRF ─────────────────────────────────────────────────────────────
 
 if IS_PRODUCTION:
-    # REQUIRED in production: explicitly list allowed origins.
+    # REQUIRED in production: explicitly list allowed origins (auto-includes Railway public URL).
     # e.g.  CORS_ALLOWED_ORIGINS=https://myapp.com,https://www.myapp.com
     _prod_origins = _env_list("CORS_ALLOWED_ORIGINS")
+    _frontend_url = os.environ.get("FRONTEND_URL", "").strip().rstrip("/")
+    if _frontend_url:
+        _prod_origins.append(_frontend_url)
+    if RAILWAY_PUBLIC_DOMAIN:
+        _prod_origins.append(f"https://{RAILWAY_PUBLIC_DOMAIN}")
+    _prod_origins = _dedupe(_prod_origins)
     if not _prod_origins:
         raise RuntimeError(
             "CORS_ALLOWED_ORIGINS must be set in production (comma-separated list of origins)."
         )
     CORS_ALLOWED_ORIGINS = _prod_origins
     CORS_ALLOW_ALL_ORIGINS = False
+
+    _csrf_origins = _env_list("CSRF_TRUSTED_ORIGINS")
+    for origin in _prod_origins:
+        if origin.startswith("http://") or origin.startswith("https://"):
+            _csrf_origins.append(origin)
+    CSRF_TRUSTED_ORIGINS = _dedupe(_csrf_origins)
+
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    USE_X_FORWARDED_HOST = True
 else:
     # Dev: allow all origins for convenience.
     CORS_ALLOW_ALL_ORIGINS = True
+    _csrf_origins = _env_list("CSRF_TRUSTED_ORIGINS")
+    if RAILWAY_PUBLIC_DOMAIN:
+        _csrf_origins.append(f"https://{RAILWAY_PUBLIC_DOMAIN}")
+    CSRF_TRUSTED_ORIGINS = _dedupe(_csrf_origins)
+    if IS_RAILWAY:
+        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+        USE_X_FORWARDED_HOST = True
 
 # ─── Application definition ───────────────────────────────────────────────────
 
@@ -89,8 +131,8 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
-    'cloudinary_storage',
     'django.contrib.staticfiles',
+    'cloudinary_storage',
     'cloudinary',
 
     # Third party apps
@@ -103,9 +145,12 @@ INSTALLED_APPS = [
     'chat',
 ]
 
+_has_whitenoise = importlib.util.find_spec("whitenoise") is not None
+
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',  # must be first
     'django.middleware.security.SecurityMiddleware',
+    *(['whitenoise.middleware.WhiteNoiseMiddleware'] if _has_whitenoise else []),
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -136,19 +181,29 @@ ASGI_APPLICATION = 'config.asgi.application'
 
 # ─── Database ─────────────────────────────────────────────────────────────────
 
-_db_url = os.environ.get("DATABASE_URL", "")
+_db_url = os.environ.get("DATABASE_URL", "").strip()
 if _db_url:
-    # Simple PostgreSQL URL parsing: postgres://user:pass@host:port/dbname
+    # PostgreSQL URL parsing: postgres://user:pass@host:port/dbname?sslmode=require
     import urllib.parse as _up
     _u = _up.urlparse(_db_url)
+    _qs = _up.parse_qs(_u.query)
+    _db_options = {}
+    if 'sslmode' in _qs and _qs['sslmode']:
+        _db_options['sslmode'] = _qs['sslmode'][0]
+    elif os.environ.get("DB_SSL_MODE"):
+        _db_options['sslmode'] = os.environ["DB_SSL_MODE"].strip()
+
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
             'NAME': _u.path.lstrip('/'),
-            'USER': _u.username or '',
-            'PASSWORD': _u.password or '',
+            'USER': _up.unquote(_u.username or ''),
+            'PASSWORD': _up.unquote(_u.password or ''),
             'HOST': _u.hostname or 'localhost',
             'PORT': str(_u.port or 5432),
+            'CONN_MAX_AGE': 600,
+            'CONN_HEALTH_CHECKS': True,
+            **({'OPTIONS': _db_options} if _db_options else {}),
         }
     }
 else:
@@ -203,23 +258,47 @@ USE_TZ = True
 
 # ─── Static & media ───────────────────────────────────────────────────────────
 
-STATIC_URL = 'static/'
-STATICFILES_STORAGE = 'django.contrib.staticfiles.storage.StaticFilesStorage'
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+FRONTEND_BUILD_DIR = Path(os.environ.get("FRONTEND_BUILD_DIR", str(BASE_DIR / "frontend_build")))
+if (FRONTEND_BUILD_DIR / "static").exists():
+    STATICFILES_DIRS = [FRONTEND_BUILD_DIR / "static"]
+if FRONTEND_BUILD_DIR.exists():
+    WHITENOISE_ROOT = FRONTEND_BUILD_DIR
 
 CLOUDINARY_CLOUD_NAME = os.getenv('CLOUDINARY_CLOUD_NAME')
 CLOUDINARY_API_KEY = os.getenv('CLOUDINARY_API_KEY')
 CLOUDINARY_API_SECRET = os.getenv('CLOUDINARY_API_SECRET')
 
-if CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET:
+USE_CLOUDINARY = bool(CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET)
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+
+if USE_CLOUDINARY:
     CLOUDINARY_STORAGE = {
         'CLOUD_NAME': CLOUDINARY_CLOUD_NAME,
         'API_KEY': CLOUDINARY_API_KEY,
         'API_SECRET': CLOUDINARY_API_SECRET,
     }
     DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
+    _default_storage_backend = 'cloudinary_storage.storage.MediaCloudinaryStorage'
 else:
-    MEDIA_URL = '/media/'
-    MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+    _default_storage_backend = 'django.core.files.storage.FileSystemStorage'
+
+STORAGES = {
+    'default': {
+        'BACKEND': _default_storage_backend,
+    },
+    'staticfiles': {
+        'BACKEND': (
+            'whitenoise.storage.CompressedStaticFilesStorage'
+            if _has_whitenoise
+            else 'django.contrib.staticfiles.storage.StaticFilesStorage'
+        ),
+    },
+}
 
 
 # ─── Third-party keys ─────────────────────────────────────────────────────────
@@ -259,10 +338,10 @@ else:
             },
         }
     except Exception:
-        if not DEBUG:
+        if not DEBUG and _env_bool("REQUIRE_REDIS", default=False):
             from django.core.exceptions import ImproperlyConfigured
-            raise ImproperlyConfigured("REDIS_URL must be set outside of DEBUG/local environments.")
-        
+            raise ImproperlyConfigured("REDIS_URL must be set when REQUIRE_REDIS is enabled.")
+
         logger.warning("Redis unavailable — falling back to InMemoryChannelLayer.")
         CHANNEL_LAYERS = {
             'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'},
@@ -276,7 +355,7 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 26214400   # 25 MB
 # ─── Celery Settings ─────────────────────────────────────────────────────────
 
 # In production, ensure REDIS_URL is used for Celery as well
-CELERY_BROKER_URL = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/1")
+CELERY_BROKER_URL = os.environ.get("REDIS_URL") or "redis://127.0.0.1:6379/1"
 CELERY_RESULT_BACKEND = CELERY_BROKER_URL
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'

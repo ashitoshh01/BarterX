@@ -2708,4 +2708,21 @@ class AdminImageModerationQueueViewSet(viewsets.ModelViewSet):
         return Response({"message": f"Successfully applied action '{moderation_action}'."})
 
 
+class HealthCheckView(generics.GenericAPIView):
+    """Lightweight health check endpoint for Railway / container probes."""
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = []
+
+    def get(self, request, *args, **kwargs):
+        from django.db import connection
+        try:
+            connection.ensure_connection()
+            return Response({"status": "ok", "database": "ok"}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response(
+                {"status": "error", "database": str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
 

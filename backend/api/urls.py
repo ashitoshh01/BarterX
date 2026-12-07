@@ -36,6 +36,7 @@ from .views import (
     AdminListingManagementViewSet,
     AdminDisputeManagementViewSet,
     AdminImageModerationQueueViewSet,
+    HealthCheckView,
 )
 
 from chat.views import ConversationViewSet
@@ -61,6 +62,7 @@ router.register(r'admin/disputes', AdminDisputeManagementViewSet, basename='admi
 router.register(r'admin/moderation', AdminImageModerationQueueViewSet, basename='admin-moderation')
 
 urlpatterns = [
+    path('health/', HealthCheckView.as_view(), name='health-check'),
     path('', include(router.urls)),
     path('profile/nearby_traders/', UserProfileViewSet.as_view({'get': 'nearby_traders'}), name='profile-nearby-traders'),
     path('profile/', UserProfileViewSet.as_view({'get': 'me', 'put': 'update_me', 'patch': 'update_me'}), name='profile-me'),

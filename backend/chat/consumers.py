@@ -22,8 +22,13 @@ logger = logging.getLogger(__name__)
 
 # Redis online presence tracking
 try:
+    import os
     import redis
-    redis_client = redis.Redis(host='127.0.0.1', port=6379, db=0, socket_timeout=0.5)
+    _redis_url = os.environ.get("REDIS_URL", "").strip()
+    if _redis_url:
+        redis_client = redis.from_url(_redis_url, socket_timeout=0.5)
+    else:
+        redis_client = redis.Redis(host='127.0.0.1', port=6379, db=0, socket_timeout=0.5)
     redis_client.ping()
 except Exception:
     redis_client = None

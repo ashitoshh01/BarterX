@@ -11,10 +11,10 @@ import axios from "axios";
  *   import api from "@/lib/api";
  *   const res = await api.get("/status");
  */
+const backendBase = (process.env.REACT_APP_BACKEND_URL || "").trim().replace(/\/+$/, "");
+
 const api = axios.create({
-  baseURL: process.env.REACT_APP_BACKEND_URL
-    ? `${process.env.REACT_APP_BACKEND_URL}/api`
-    : "/api",
+  baseURL: backendBase ? `${backendBase}/api` : "/api",
   timeout: 15000,
   headers: {
     "Content-Type": "application/json",
@@ -83,7 +83,6 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const backendBase = process.env.REACT_APP_BACKEND_URL || "";
         const res = await fetch(`${backendBase}/api/token/refresh/`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },

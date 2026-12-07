@@ -9,5 +9,6 @@ python manage.py migrate --noinput
 echo "Collecting static files..."
 python manage.py collectstatic --noinput
 
-echo "Starting Daphne ASGI server..."
-exec daphne -b 0.0.0.0 -p 8000 config.asgi:application
+PORT="${PORT:-8000}"
+echo "Starting Daphne ASGI server on 0.0.0.0:${PORT}..."
+exec daphne -b 0.0.0.0 -p "${PORT}" config.asgi:application
